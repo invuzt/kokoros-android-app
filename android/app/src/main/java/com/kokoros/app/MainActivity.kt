@@ -296,6 +296,7 @@ class MainActivity : AppCompatActivity() {
             val ruleFsts = listOf("date-zh.fst","number-zh.fst","phone-zh.fst")
                 .map { File(modelDir, it) }.filter { it.exists() }.joinToString(",") { it.absolutePath }
             val dataDirPath = espeakDir.absolutePath
+            val langValue = langInput.text.toString().trim().ifBlank { "en-us" }.split(",")[0].trim().ifBlank { "en-us" }
 
             val config = OfflineTtsConfig(
                 model = OfflineTtsModelConfig(
@@ -305,7 +306,7 @@ class MainActivity : AppCompatActivity() {
                         tokens = tokensFile,
                         dataDir = dataDirPath,
                         lexicon = lexicon,
-                        lang = "en-us,zh"
+                        lang = langValue
                     ),
                     numThreads = 2,
                     debug = false,
