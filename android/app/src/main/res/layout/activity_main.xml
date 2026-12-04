@@ -1,0 +1,197 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:background="#0B1020">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Kokoros TTS"
+            android:textColor="#FFFFFF"
+            android:textSize="28sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Rust engine on Android • WAV to Download"
+            android:textColor="#A5B4FC"
+            android:textSize="13sp"
+            android:layout_marginBottom="16dp" />
+
+        <TextView
+            android:id="@+id/statusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Status: checking models..."
+            android:textColor="#E5E7EB"
+            android:background="#1F2937"
+            android:padding="12dp"
+            android:textSize="13sp" />
+
+        <ProgressBar
+            android:id="@+id/progressBar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="8dp"
+            android:layout_marginTop="10dp"
+            android:max="100"
+            android:progress="0"
+            android:indeterminate="false" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Model setup (pilih salah satu)"
+            android:textColor="#D1D5DB"
+            android:layout_marginTop="14dp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/downloadBtn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Download Model &amp; Voices" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="8dp">
+
+            <Button
+                android:id="@+id/pickModelBtn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Pilih Model .onnx" />
+
+            <Space
+                android:layout_width="8dp"
+                android:layout_height="wrap_content" />
+
+            <Button
+                android:id="@+id/pickVoicesBtn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Pilih Voices .bin" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/initBtn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Init / Reload Engine" />
+
+        <TextView
+            android:id="@+id/modelPathText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Model: -"
+            android:textColor="#9CA3AF"
+            android:textSize="11sp"
+            android:layout_marginTop="6dp" />
+
+        <TextView
+            android:id="@+id/voicesPathText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Voices: -"
+            android:textColor="#9CA3AF"
+            android:textSize="11sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Voice style"
+            android:textColor="#D1D5DB"
+            android:layout_marginTop="16dp" />
+
+        <Spinner
+            android:id="@+id/voiceSpinner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#111827"
+            android:padding="4dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Language (espeak code, e.g. en-us, id, ja)"
+            android:textColor="#D1D5DB"
+            android:layout_marginTop="12dp" />
+
+        <EditText
+            android:id="@+id/langInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="en-us"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#6B7280"
+            android:background="#111827"
+            android:padding="12dp" />
+
+        <TextView
+            android:id="@+id/speedLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Speed: 1.00x"
+            android:textColor="#D1D5DB"
+            android:layout_marginTop="12dp" />
+
+        <SeekBar
+            android:id="@+id/speedSeek"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="150"
+            android:progress="50" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Text to speak"
+            android:textColor="#D1D5DB"
+            android:layout_marginTop="12dp" />
+
+        <EditText
+            android:id="@+id/textInput"
+            android:layout_width="match_parent"
+            android:layout_height="180dp"
+            android:gravity="top|start"
+            android:hint="Paste long text here..."
+            android:textColor="#FFFFFF"
+            android:textColorHint="#6B7280"
+            android:background="#111827"
+            android:padding="12dp"
+            android:inputType="textMultiLine|textCapSentences"
+            android:scrollbars="vertical" />
+
+        <Button
+            android:id="@+id/synthBtn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Generate &amp; Save to Download" />
+
+        <TextView
+            android:id="@+id/outputText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#9CA3AF"
+            android:textSize="12sp"
+            android:layout_marginTop="10dp"
+            android:text="Output: -" />
+
+    </LinearLayout>
+</ScrollView>
