@@ -50,15 +50,31 @@ class MainActivity : AppCompatActivity() {
     private var mediaPlayer: MediaPlayer? = null
     private var downloadJob: Job? = null
 
-    private val modelDir: File by lazy { File(filesDir, "kokoro-int8-multi-lang-v1_1") }
+    private val modelDir: File by lazy { File(filesDir, "kokoro-multi-lang-v1_0") }
     private val espeakDir: File by lazy { File(filesDir, "espeak-ng-data") }
-    private val baseUrl = "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_1/resolve/main"
+    private val baseUrl = "https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/main"
     private val espeakUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/espeak-ng-data.tar.bz2"
 
+    // Kokoro v1.0 fp32 for better quality; also accept model.int8.onnx if user imports it.
     private val requiredFiles = listOf(
-        "model.int8.onnx", "voices.bin", "tokens.txt",
+        "voices.bin", "tokens.txt",
         "lexicon-us-en.txt", "lexicon-gb-en.txt", "lexicon-zh.txt",
         "date-zh.fst", "number-zh.fst", "phone-zh.fst"
+    )
+    private val modelCandidates = listOf("model.onnx", "model.int8.onnx")
+
+    private val voiceNames = listOf(
+        "af_alloy","af_aoede","af_bella","af_heart","af_jessica","af_kore","af_nicole","af_nova","af_river","af_sarah","af_sky",
+        "am_adam","am_echo","am_eric","am_fenrir","am_liam","am_michael","am_onyx","am_puck","am_santa",
+        "bf_alice","bf_emma","bf_isabella","bf_lily",
+        "bm_daniel","bm_fable","bm_george","bm_lewis",
+        "ef_dora","em_alex","ff_siwis",
+        "hf_alpha","hf_beta","hm_omega","hm_psi",
+        "if_sara","im_nicola",
+        "jf_alpha","jf_gongitsune","jf_nezumi","jf_tebukuro","jm_kumo",
+        "pf_dora","pm_alex","pm_santa",
+        "zf_xiaobei","zf_xiaoni","zf_xiaoxiao","zf_xiaoyi",
+        "zm_yunjian","zm_yunxi","zm_yunxia","zm_yunyang","em_santa"
     )
 
     private val pickModelDir = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -85,7 +101,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.pickVoicesBtn).visibility = android.view.View.GONE
         pickDirBtn.text = "Pilih Folder Model"
 
-        voiceSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, (0..52).map { "Speaker $it" })
+        voiceSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, voiceNames)
+        voiceSpinner.setSelection(voiceNames.indexOf("af_heart").coerceAtLeast(0))
+
         speedSeek.setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 speedLabel.text = "Speed: %.2fx".format(speedFrom(progress))
@@ -109,13 +127,21 @@ class MainActivity : AppCompatActivity() {
         File(espeakDir, "phontab").exists() && File(espeakDir, "phonindex").exists() &&
             File(espeakDir, "phondata").exists() && File(espeakDir, "intonations").exists()
 
-    private fun hasRequiredFiles(): Boolean =
-        hasEspeakData() && requiredFiles.all { val f = File(modelDir, it); f.exists() && f.length() > 1000 }
+    private fun resolveModelFile(): File? = modelCandidates
+        .map { File(modelDir, it) }
+        .firstOrNull { it.exists() && it.length() > 1000 }
+
+    private fun hasRequiredFiles(): Boolean {
+        val modelOk = resolveModelFile() != null
+        val baseOk = requiredFiles.all { val f = File(modelDir, it); f.exists() && f.length() > 1000 }
+        return hasEspeakData() && modelOk && baseOk
+    }
 
     private fun refreshStatus(msg: String? = null) {
         val ok = requiredFiles.count { File(modelDir, it).exists() }
+        val model = resolveModelFile()?.name ?: "missing"
         val es = if (hasEspeakData()) "ok" else "missing"
-        statusText.text = msg ?: "Model files: $ok/${requiredFiles.size} | espeak-ng-data: $es | Engine: ${if (tts != null) "ready" else "not initialized"}\nDir: ${modelDir.absolutePath}"
+        statusText.text = msg ?: "Model: $model | files: $ok/${requiredFiles.size} | espeak: $es | Engine: ${if (tts != null) "ready" else "not initialized"}\nDir: ${modelDir.absolutePath}"
     }
 
     private fun setBusy(busy: Boolean) {
@@ -139,10 +165,11 @@ class MainActivity : AppCompatActivity() {
                 downloadBtn.text = "Stop Download"
                 modelDir.mkdirs()
                 ensureEspeakData()
-                for ((i, name) in requiredFiles.withIndex()) {
+                val downloadList = listOf("model.onnx") + requiredFiles
+                for ((i, name) in downloadList.withIndex()) {
                     val dest = File(modelDir, name)
                     if (dest.exists() && dest.length() > 1000) continue
-                    downloadFile("$baseUrl/$name", dest, name, i + 1, requiredFiles.size)
+                    downloadFile("$baseUrl/$name", dest, name, i + 1, downloadList.size)
                 }
                 refreshStatus("Download selesai. Initializing engine...")
                 initEngine()
@@ -160,7 +187,7 @@ class MainActivity : AppCompatActivity() {
     private suspend fun ensureEspeakData() {
         if (hasEspeakData()) return
         val tarFile = File(cacheDir, "espeak-ng-data.tar.bz2")
-        downloadFile(espeakUrl, tarFile, "espeak-ng-data.tar.bz2", 0, requiredFiles.size)
+        downloadFile(espeakUrl, tarFile, "espeak-ng-data.tar.bz2", 0, 0)
         withContext(Dispatchers.IO) {
             withContext(Dispatchers.Main) { progressBar.isIndeterminate = true; statusText.text = "Extracting espeak-ng-data..." }
             extractTarBz2(tarFile, filesDir)
@@ -280,15 +307,16 @@ class MainActivity : AppCompatActivity() {
             withContext(Dispatchers.Main) { refreshStatus("espeak-ng-data belum ada. Klik Download (akan ikut diunduh).") }
             return@withContext
         }
-        if (!requiredFiles.all { val f = File(modelDir, it); f.exists() && f.length() > 1000 }) {
+        val modelFileObj = resolveModelFile()
+        if (modelFileObj == null || !requiredFiles.all { val f = File(modelDir, it); f.exists() && f.length() > 1000 }) {
             withContext(Dispatchers.Main) { refreshStatus("File model belum lengkap. Download atau pilih folder model.") }
             return@withContext
         }
-        withContext(Dispatchers.Main) { progressBar.isIndeterminate = true; refreshStatus("Initializing engine... (pertama kali bisa lama)") }
+        withContext(Dispatchers.Main) { progressBar.isIndeterminate = true; refreshStatus("Initializing engine... (pertama kali bisa lama, model fp32 besar)") }
         try {
             val old = tts; tts = null; old?.release()
 
-            val modelFile = File(modelDir, "model.int8.onnx").absolutePath
+            val modelFile = modelFileObj.absolutePath
             val voicesFile = File(modelDir, "voices.bin").absolutePath
             val tokensFile = File(modelDir, "tokens.txt").absolutePath
             val lexicon = listOf("lexicon-us-en.txt","lexicon-gb-en.txt","lexicon-zh.txt")
@@ -318,10 +346,13 @@ class MainActivity : AppCompatActivity() {
             tts = newTts
             withContext(Dispatchers.Main) {
                 val n = newTts.numSpeakers()
-                if (n > 0) {
-                    voiceSpinner.adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, (0 until n).map { "Speaker $it" })
+                val labels = (0 until n).map { i -> if (i < voiceNames.size) "${voiceNames[i]} ($i)" else "Speaker $i" }
+                if (labels.isNotEmpty()) {
+                    voiceSpinner.adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, labels)
+                    val defaultIdx = voiceNames.indexOf("af_heart").let { if (it in 0 until n) it else 0 }
+                    voiceSpinner.setSelection(defaultIdx)
                 }
-                refreshStatus("Engine ready. Speakers: $n | SR: ${newTts.sampleRate()}")
+                refreshStatus("Engine ready. Model: ${modelFileObj.name} | Speakers: $n | SR: ${newTts.sampleRate()}")
             }
         } catch (e: Throwable) {
             withContext(Dispatchers.Main) { refreshStatus("Init error: ${e.message ?: e.toString()}") }
