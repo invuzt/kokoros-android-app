@@ -127,18 +127,19 @@ class MainActivity : AppCompatActivity() {
         File(espeakDir, "phontab").exists() && File(espeakDir, "phonindex").exists() &&
             File(espeakDir, "phondata").exists() && File(espeakDir, "intonations").exists()
 
+    private fun isFileOk(f: File, minBytes: Long = 1000L): Boolean = f.exists() && f.length() >= minBytes
     private fun resolveModelFile(): File? = modelCandidates
         .map { File(modelDir, it) }
-        .firstOrNull { it.exists() && it.length() > 1000 }
+        .firstOrNull { isFileOk(it) }
 
-    private fun hasRequiredFiles(): Boolean {
+    private fun hasModelFiles(): Boolean = resolveModelFile() != null && requiredFiles.all { isFileOk(File(modelDir, it), if (it.endsWith(".txt") || it.endsWith(".fst")) 10L else 1000L) }
+    private fun hasRequiredFiles(): Boolean = hasEspeakData() && hasModelFiles()
         val modelOk = resolveModelFile() != null
-        val baseOk = requiredFiles.all { val f = File(modelDir, it); f.exists() && f.length() > 1000 }
         return hasEspeakData() && modelOk && baseOk
     }
 
     private fun refreshStatus(msg: String? = null) {
-        val ok = requiredFiles.count { File(modelDir, it).exists() }
+        val ok = requiredFiles.count { File(modelDir, it).exists() && it.length() > 0 }
         val model = resolveModelFile()?.name ?: "missing"
         val es = if (hasEspeakData()) "ok" else "missing"
         statusText.text = msg ?: "Model: $model | files: $ok/${requiredFiles.size} | espeak: $es | Engine: ${if (tts != null) "ready" else "not initialized"}\nDir: ${modelDir.absolutePath}"
@@ -168,7 +169,7 @@ class MainActivity : AppCompatActivity() {
                 val downloadList = listOf("model.onnx") + requiredFiles
                 for ((i, name) in downloadList.withIndex()) {
                     val dest = File(modelDir, name)
-                    if (dest.exists() && dest.length() > 1000) continue
+                    if (dest.exists() && dest.length() > (if (name.endsWith(".txt") || name.endsWith(".fst")) 10L else 1000L)) continue
                     downloadFile("$baseUrl/$name", dest, name, i + 1, downloadList.size)
                 }
                 refreshStatus("Download selesai. Initializing engine...")
@@ -308,7 +309,7 @@ class MainActivity : AppCompatActivity() {
             return@withContext
         }
         val modelFileObj = resolveModelFile()
-        if (modelFileObj == null || !requiredFiles.all { val f = File(modelDir, it); f.exists() && f.length() > 1000 }) {
+        if (modelFileObj == null || !hasModelFiles()) {
             withContext(Dispatchers.Main) { refreshStatus("File model belum lengkap. Download atau pilih folder model.") }
             return@withContext
         }
