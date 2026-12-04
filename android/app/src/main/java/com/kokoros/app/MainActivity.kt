@@ -13,6 +13,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.k2fsa.sherpa.onnx.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -44,14 +45,13 @@ class MainActivity : AppCompatActivity() {
 
     private var tts: OfflineTts? = null
     private var mediaPlayer: MediaPlayer? = null
+    private var downloadJob: Job? = null
 
-    private val modelDir: File by lazy { File(filesDir, "kokoro-multi-lang-v1_0") }
-    private val baseUrl = "https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/main"
+    private val modelDir: File by lazy { File(filesDir, "kokoro-int8-multi-lang-v1_1") }
+    private val baseUrl = "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_1/resolve/main"
 
-    // Minimal files needed for Kokoro multi-lang (en/zh) in sherpa-onnx; espeak-ng-data is big, we download selectively if present in assets? 
-    // We'll download required core files. espeak-ng-data is needed for some phonemization; sherpa kokoro can use lexicon. We'll use lexicon + tokens + model + voices.
     private val requiredFiles = listOf(
-        "model.onnx", "voices.bin", "tokens.txt",
+        "model.int8.onnx", "voices.bin", "tokens.txt",
         "lexicon-us-en.txt", "lexicon-gb-en.txt", "lexicon-zh.txt",
         "date-zh.fst", "number-zh.fst", "phone-zh.fst"
     )
@@ -78,11 +78,9 @@ class MainActivity : AppCompatActivity() {
         speedLabel = findViewById(R.id.speedLabel)
 
         findViewById<Button>(R.id.pickVoicesBtn).visibility = android.view.View.GONE
-        pickDirBtn.text = "Pilih Folder Model (sudah ada)"
+        pickDirBtn.text = "Pilih Folder Model"
 
-        val defaultVoices = (0..52).map { "Speaker $it" }
-        voiceSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, defaultVoices)
-
+        voiceSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, (0..52).map { "Speaker $it" })
         speedSeek.setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 speedLabel.text = "Speed: %.2fx".format(speedFrom(progress))
@@ -91,7 +89,7 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
-        downloadBtn.setOnClickListener { downloadAndInit() }
+        downloadBtn.setOnClickListener { toggleDownload() }
         pickDirBtn.setOnClickListener { pickModelDir.launch(null) }
         initBtn.setOnClickListener { lifecycleScope.launch { initEngine() } }
         synthBtn.setOnClickListener { onSynth() }
@@ -101,32 +99,48 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun speedFrom(p: Int) = 0.5f + (p / 100f)
-
-    private fun hasRequiredFiles(): Boolean = requiredFiles.all { File(modelDir, it).exists() && File(modelDir, it).length() > 0 }
+    private fun hasRequiredFiles(): Boolean = requiredFiles.all { val f = File(modelDir, it); f.exists() && f.length() > 1000 }
 
     private fun refreshStatus(msg: String? = null) {
         val ok = requiredFiles.count { File(modelDir, it).exists() }
         statusText.text = msg ?: "Model files: $ok/${requiredFiles.size} | Engine: ${if (tts != null) "ready" else "not initialized"}\nDir: ${modelDir.absolutePath}"
     }
 
-    private fun setBusy(b: Boolean) {
-        listOf(downloadBtn, pickDirBtn, initBtn, synthBtn).forEach { it.isEnabled = !b }
+    private fun setBusy(busy: Boolean) {
+        pickDirBtn.isEnabled = !busy
+        initBtn.isEnabled = !busy
+        synthBtn.isEnabled = !busy
+        downloadBtn.text = if (downloadJob?.isActive == true) "Stop Download" else "Download Model & Voices"
+        downloadBtn.isEnabled = true
     }
 
-    private fun downloadAndInit() {
-        lifecycleScope.launch {
+    private fun toggleDownload() {
+        if (downloadJob?.isActive == true) {
+            downloadJob?.cancel()
+            refreshStatus("Download dibatalkan.")
+            setBusy(false)
+            return
+        }
+        downloadJob = lifecycleScope.launch {
             try {
                 setBusy(true)
+                downloadBtn.text = "Stop Download"
                 modelDir.mkdirs()
                 for ((i, name) in requiredFiles.withIndex()) {
                     val dest = File(modelDir, name)
-                    if (dest.exists() && dest.length() > 0) continue
+                    if (dest.exists() && dest.length() > 1000) continue
                     downloadFile("$baseUrl/$name", dest, name, i + 1, requiredFiles.size)
                 }
+                refreshStatus("Download selesai. Initializing engine...")
                 initEngine()
             } catch (e: Exception) {
-                refreshStatus("Download error: ${e.message}")
-            } finally { setBusy(false); progressBar.isIndeterminate = false }
+                refreshStatus("Download/Init error: ${e.message}")
+            } finally {
+                downloadJob = null
+                downloadBtn.text = "Download Model & Voices"
+                progressBar.isIndeterminate = false
+                setBusy(false)
+            }
         }
     }
 
@@ -144,16 +158,19 @@ class MainActivity : AppCompatActivity() {
                 while (true) {
                     val n = ins.read(buf); if (n <= 0) break
                     out.write(buf, 0, n); read += n
-                    val pct = if (len > 0) ((read * 100) / len).toInt() else -1
-                    withContext(Dispatchers.Main) {
-                        progressBar.isIndeterminate = len <= 0
-                        if (pct >= 0) progressBar.progress = pct
-                        statusText.text = "Downloading $idx/$total: $label ${if (pct>=0) "$pct%" else "${read/1024/1024}MB"}"
+                    if (read % (256 * 1024) == 0L || n < buf.size) {
+                        val pct = if (len > 0) ((read * 100) / len).toInt() else -1
+                        withContext(Dispatchers.Main) {
+                            progressBar.isIndeterminate = len <= 0
+                            if (pct >= 0) progressBar.progress = pct
+                            statusText.text = "Downloading $idx/$total: $label ${if (pct>=0) "$pct%" else "${read/1024/1024}MB"}"
+                        }
                     }
                 }
                 out.flush()
             }}
         }
+        if (dest.exists()) dest.delete()
         if (!tmp.renameTo(dest)) { tmp.copyTo(dest, overwrite = true); tmp.delete() }
     }
 
@@ -205,6 +222,7 @@ class MainActivity : AppCompatActivity() {
             if (ins == null) return
             FileOutputStream(tmp).use { out -> ins.copyTo(out); out.flush() }
         }
+        if (dest.exists()) dest.delete()
         if (!tmp.renameTo(dest)) { tmp.copyTo(dest, overwrite = true); tmp.delete() }
     }
 
@@ -213,36 +231,47 @@ class MainActivity : AppCompatActivity() {
             withContext(Dispatchers.Main) { refreshStatus("File model belum lengkap. Download atau pilih folder model.") }
             return@withContext
         }
-        withContext(Dispatchers.Main) { progressBar.isIndeterminate = true; refreshStatus("Initializing sherpa-onnx Kokoro engine...") }
+        withContext(Dispatchers.Main) { progressBar.isIndeterminate = true; refreshStatus("Initializing engine... (bisa lama di HP pertama kali)") }
         try {
-            tts?.release(); tts = null
+            // Release old engine on main-safe path
+            val old = tts; tts = null; old?.release()
+
+            val modelFile = File(modelDir, "model.int8.onnx").absolutePath
+            val voicesFile = File(modelDir, "voices.bin").absolutePath
+            val tokensFile = File(modelDir, "tokens.txt").absolutePath
+            val lexicon = listOf("lexicon-us-en.txt","lexicon-gb-en.txt","lexicon-zh.txt")
+                .map { File(modelDir, it) }.filter { it.exists() }.joinToString(",") { it.absolutePath }
+            val ruleFsts = listOf("date-zh.fst","number-zh.fst","phone-zh.fst")
+                .map { File(modelDir, it) }.filter { it.exists() }.joinToString(",") { it.absolutePath }
+            val dataDir = File(modelDir, "espeak-ng-data").let { if (it.exists()) it.absolutePath else "" }
+
             val config = OfflineTtsConfig(
                 model = OfflineTtsModelConfig(
                     kokoro = OfflineTtsKokoroModelConfig(
-                        model = File(modelDir, "model.onnx").absolutePath,
-                        voices = File(modelDir, "voices.bin").absolutePath,
-                        tokens = File(modelDir, "tokens.txt").absolutePath,
-                        dataDir = File(modelDir, "espeak-ng-data").absolutePath, // optional, ignored if lexicon used
-                        lexicon = listOf("lexicon-us-en.txt","lexicon-gb-en.txt","lexicon-zh.txt").joinToString(",") { File(modelDir, it).absolutePath },
+                        model = modelFile,
+                        voices = voicesFile,
+                        tokens = tokensFile,
+                        dataDir = dataDir,
+                        lexicon = lexicon,
                         lang = "en-us,zh"
                     ),
                     numThreads = 2,
                     debug = false,
                     provider = "cpu"
                 ),
-                ruleFsts = listOf("date-zh.fst","number-zh.fst","phone-zh.fst").map { File(modelDir, it).absolutePath }.filter { File(it).exists() }.joinToString(",")
+                ruleFsts = ruleFsts
             )
-            tts = OfflineTts(config = config)
+            val newTts = OfflineTts(config = config)
+            tts = newTts
             withContext(Dispatchers.Main) {
-                val n = tts?.numSpeakers() ?: 0
+                val n = newTts.numSpeakers()
                 if (n > 0) {
-                    val voices = (0 until n).map { "Speaker $it" }
-                    voiceSpinner.adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, voices)
+                    voiceSpinner.adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, (0 until n).map { "Speaker $it" })
                 }
-                refreshStatus("Engine ready. Speakers: ${tts?.numSpeakers()} | SR: ${tts?.sampleRate()}")
+                refreshStatus("Engine ready. Speakers: $n | SR: ${newTts.sampleRate()}")
             }
         } catch (e: Throwable) {
-            withContext(Dispatchers.Main) { refreshStatus("Init error: ${e.message}") }
+            withContext(Dispatchers.Main) { refreshStatus("Init error: ${e.message ?: e.toString()}") }
         } finally {
             withContext(Dispatchers.Main) { progressBar.isIndeterminate = false }
         }
@@ -261,15 +290,14 @@ class MainActivity : AppCompatActivity() {
                 val audio = withContext(Dispatchers.Default) { engine.generate(text = text, sid = sid, speed = speed) }
                 val wav = withContext(Dispatchers.IO) {
                     val f = File(cacheDir, "kokoros_${System.currentTimeMillis()}.wav")
-                    writeWav(f, audio.samples, audio.sampleRate)
-                    f
+                    writeWav(f, audio.samples, audio.sampleRate); f
                 }
                 val saved = withContext(Dispatchers.IO) { saveToDownloads(wav) }
                 outputText.text = "Output: $saved"
                 refreshStatus("Done. Saved to Downloads/Kokoros")
                 play(wav)
             } catch (e: Throwable) {
-                refreshStatus("TTS error: ${e.message}")
+                refreshStatus("TTS error: ${e.message ?: e.toString()}")
             } finally { setBusy(false); progressBar.isIndeterminate = false }
         }
     }
@@ -277,17 +305,12 @@ class MainActivity : AppCompatActivity() {
     private fun writeWav(file: File, samples: FloatArray, sampleRate: Int) {
         file.parentFile?.mkdirs()
         FileOutputStream(file).use { out ->
-            val bits = 16; val channels = 1
-            val byteRate = sampleRate * channels * bits / 8
             val dataSize = samples.size * 2
             out.write("RIFF".toByteArray()); out.write(le32(36 + dataSize)); out.write("WAVE".toByteArray())
-            out.write("fmt ".toByteArray()); out.write(le32(16)); out.write(le16(1)); out.write(le16(channels))
-            out.write(le32(sampleRate)); out.write(le32(byteRate)); out.write(le16(channels * bits / 8)); out.write(le16(bits))
+            out.write("fmt ".toByteArray()); out.write(le32(16)); out.write(le16(1)); out.write(le16(1))
+            out.write(le32(sampleRate)); out.write(le32(sampleRate * 2)); out.write(le16(2)); out.write(le16(16))
             out.write("data".toByteArray()); out.write(le32(dataSize))
-            for (s in samples) {
-                val v = (s.coerceIn(-1f, 1f) * 32767f).toInt()
-                out.write(v and 0xff); out.write((v shr 8) and 0xff)
-            }
+            for (s in samples) { val v = (s.coerceIn(-1f, 1f) * 32767f).toInt(); out.write(v and 0xff); out.write((v shr 8) and 0xff) }
         }
     }
     private fun le16(v: Int) = byteArrayOf((v and 0xff).toByte(), ((v shr 8) and 0xff).toByte())
