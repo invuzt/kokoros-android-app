@@ -18,6 +18,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -48,7 +51,9 @@ class MainActivity : AppCompatActivity() {
     private var downloadJob: Job? = null
 
     private val modelDir: File by lazy { File(filesDir, "kokoro-int8-multi-lang-v1_1") }
+    private val espeakDir: File by lazy { File(filesDir, "espeak-ng-data") }
     private val baseUrl = "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_1/resolve/main"
+    private val espeakUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/espeak-ng-data.tar.bz2"
 
     private val requiredFiles = listOf(
         "model.int8.onnx", "voices.bin", "tokens.txt",
@@ -99,11 +104,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun speedFrom(p: Int) = 0.5f + (p / 100f)
-    private fun hasRequiredFiles(): Boolean = requiredFiles.all { val f = File(modelDir, it); f.exists() && f.length() > 1000 }
+
+    private fun hasEspeakData(): Boolean =
+        File(espeakDir, "phontab").exists() && File(espeakDir, "phonindex").exists() &&
+            File(espeakDir, "phondata").exists() && File(espeakDir, "intonations").exists()
+
+    private fun hasRequiredFiles(): Boolean =
+        hasEspeakData() && requiredFiles.all { val f = File(modelDir, it); f.exists() && f.length() > 1000 }
 
     private fun refreshStatus(msg: String? = null) {
         val ok = requiredFiles.count { File(modelDir, it).exists() }
-        statusText.text = msg ?: "Model files: $ok/${requiredFiles.size} | Engine: ${if (tts != null) "ready" else "not initialized"}\nDir: ${modelDir.absolutePath}"
+        val es = if (hasEspeakData()) "ok" else "missing"
+        statusText.text = msg ?: "Model files: $ok/${requiredFiles.size} | espeak-ng-data: $es | Engine: ${if (tts != null) "ready" else "not initialized"}\nDir: ${modelDir.absolutePath}"
     }
 
     private fun setBusy(busy: Boolean) {
@@ -126,6 +138,7 @@ class MainActivity : AppCompatActivity() {
                 setBusy(true)
                 downloadBtn.text = "Stop Download"
                 modelDir.mkdirs()
+                ensureEspeakData()
                 for ((i, name) in requiredFiles.withIndex()) {
                     val dest = File(modelDir, name)
                     if (dest.exists() && dest.length() > 1000) continue
@@ -134,12 +147,47 @@ class MainActivity : AppCompatActivity() {
                 refreshStatus("Download selesai. Initializing engine...")
                 initEngine()
             } catch (e: Exception) {
-                refreshStatus("Download/Init error: ${e.message}")
+                refreshStatus("Download/Init error: ${e.message ?: e.toString()}")
             } finally {
                 downloadJob = null
                 downloadBtn.text = "Download Model & Voices"
                 progressBar.isIndeterminate = false
                 setBusy(false)
+            }
+        }
+    }
+
+    private suspend fun ensureEspeakData() {
+        if (hasEspeakData()) return
+        val tarFile = File(cacheDir, "espeak-ng-data.tar.bz2")
+        downloadFile(espeakUrl, tarFile, "espeak-ng-data.tar.bz2", 0, requiredFiles.size)
+        withContext(Dispatchers.IO) {
+            withContext(Dispatchers.Main) { progressBar.isIndeterminate = true; statusText.text = "Extracting espeak-ng-data..." }
+            extractTarBz2(tarFile, filesDir)
+            tarFile.delete()
+        }
+        if (!hasEspeakData()) throw RuntimeException("espeak-ng-data extract gagal/incomplete")
+    }
+
+    private fun extractTarBz2(tarBz2: File, outDir: File) {
+        BufferedInputStream(FileInputStream(tarBz2)).use { bi ->
+            BZip2CompressorInputStream(bi).use { bzi ->
+                TarArchiveInputStream(bzi).use { tar ->
+                    var entry = tar.nextEntry
+                    val outCanonical = outDir.canonicalFile
+                    while (entry != null) {
+                        val outFile = File(outDir, entry.name)
+                        val canon = outFile.canonicalFile
+                        if (!canon.path.startsWith(outCanonical.path + File.separator)) throw RuntimeException("Bad tar entry: ${entry.name}")
+                        if (entry.isDirectory) {
+                            canon.mkdirs()
+                        } else {
+                            canon.parentFile?.mkdirs()
+                            FileOutputStream(canon).use { os -> tar.copyTo(os) }
+                        }
+                        entry = tar.nextEntry
+                    }
+                }
             }
         }
     }
@@ -163,7 +211,8 @@ class MainActivity : AppCompatActivity() {
                         withContext(Dispatchers.Main) {
                             progressBar.isIndeterminate = len <= 0
                             if (pct >= 0) progressBar.progress = pct
-                            statusText.text = "Downloading $idx/$total: $label ${if (pct>=0) "$pct%" else "${read/1024/1024}MB"}"
+                            val prefix = if (idx > 0) "$idx/$total: " else ""
+                            statusText.text = "Downloading $prefix$label ${if (pct>=0) "$pct%" else "${read/1024/1024}MB"}"
                         }
                     }
                 }
@@ -183,7 +232,7 @@ class MainActivity : AppCompatActivity() {
                 withContext(Dispatchers.IO) { copyTree(uri, modelDir) }
                 initEngine()
             } catch (e: Exception) {
-                refreshStatus("Import error: ${e.message}")
+                refreshStatus("Import error: ${e.message ?: e.toString()}")
             } finally { setBusy(false); progressBar.isIndeterminate = false }
         }
     }
@@ -227,13 +276,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private suspend fun initEngine() = withContext(Dispatchers.Default) {
-        if (!hasRequiredFiles()) {
+        if (!hasEspeakData()) {
+            withContext(Dispatchers.Main) { refreshStatus("espeak-ng-data belum ada. Klik Download (akan ikut diunduh).") }
+            return@withContext
+        }
+        if (!requiredFiles.all { val f = File(modelDir, it); f.exists() && f.length() > 1000 }) {
             withContext(Dispatchers.Main) { refreshStatus("File model belum lengkap. Download atau pilih folder model.") }
             return@withContext
         }
-        withContext(Dispatchers.Main) { progressBar.isIndeterminate = true; refreshStatus("Initializing engine... (bisa lama di HP pertama kali)") }
+        withContext(Dispatchers.Main) { progressBar.isIndeterminate = true; refreshStatus("Initializing engine... (pertama kali bisa lama)") }
         try {
-            // Release old engine on main-safe path
             val old = tts; tts = null; old?.release()
 
             val modelFile = File(modelDir, "model.int8.onnx").absolutePath
@@ -243,7 +295,7 @@ class MainActivity : AppCompatActivity() {
                 .map { File(modelDir, it) }.filter { it.exists() }.joinToString(",") { it.absolutePath }
             val ruleFsts = listOf("date-zh.fst","number-zh.fst","phone-zh.fst")
                 .map { File(modelDir, it) }.filter { it.exists() }.joinToString(",") { it.absolutePath }
-            val dataDir = File(modelDir, "espeak-ng-data").let { if (it.exists()) it.absolutePath else "" }
+            val dataDirPath = espeakDir.absolutePath
 
             val config = OfflineTtsConfig(
                 model = OfflineTtsModelConfig(
@@ -251,7 +303,7 @@ class MainActivity : AppCompatActivity() {
                         model = modelFile,
                         voices = voicesFile,
                         tokens = tokensFile,
-                        dataDir = dataDir,
+                        dataDir = dataDirPath,
                         lexicon = lexicon,
                         lang = "en-us,zh"
                     ),
